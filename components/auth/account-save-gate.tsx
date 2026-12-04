@@ -1,6 +1,5 @@
 // components/auth/account-save-gate.tsx
 // 账号云存档门：账号确定后切换到该账号的云存档，再放行 children。
-// 恢复会整包替换 IndexedDB → reload 让所有模块重新水合，避免内存旧数据覆盖。
 
 "use client";
 
@@ -13,7 +12,6 @@ import {
   loadSaveOwner,
   switchAccountSave,
   markAccountReady,
-  uploadAccountSave,
   scheduleAccountSave,
   saveNow,
 } from "@/lib/account-save";
@@ -38,8 +36,8 @@ function SaveGate({ account, children }: { account: Props["account"]; children: 
         if (owner !== account.id) {
           const r = await switchAccountSave(account.id);
           if (!r.ok && !r.empty) throw new Error(r.error || "存档切换失败");
-          if (r.switched && !r.empty) { window.location.reload(); return; }
-          if (r.empty) void uploadAccountSave(account.id);
+          // 切换账号会清空/替换本机全部数据 → 必须 reload 让所有模块重新水合。
+          if (r.switched && r.needReload) { window.location.reload(); return; }
         }
         if (cancelled) return;
         markAccountReady(account.id);

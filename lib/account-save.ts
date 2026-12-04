@@ -86,8 +86,8 @@ export async function downloadAccountSave(userId: string): Promise<{ ok: boolean
   try {
     const meta = await cloudSaveExists(userId);
     if (!meta) {
+      // 新账号云端没有存档 → 给一个干净的空起点（绝不继承本机/旧账号数据）
       setSaveOwner(userId);
-      void uploadAccountSave(userId);
       return { ok: true, empty: true };
     }
     const path = objectPath(userId);
@@ -105,12 +105,25 @@ export async function downloadAccountSave(userId: string): Promise<{ ok: boolean
   } finally { restoring = false; }
 }
 
-export async function switchAccountSave(userId: string): Promise<{ switched: boolean; ok: boolean; error?: string; empty?: boolean }> {
+export async function switchAccountSave(userId: string): Promise<{ switched: boolean; ok: boolean; error?: string; empty?: boolean; needReload?: boolean }> {
   const owner = loadSaveOwner();
   currentUserId = userId;
   if (owner === userId) return { switched: false, ok: true };
-  const result = await downloadAccountSave(userId);
-  return { switched: true, ...result };
+  try {
+    // ① 先把本机当前数据（属于旧账号 owner）存回旧账号云端，避免旧账号数据丢失
+    if (owner) {
+      const saved = await uploadAccountSave(owner);
+      if (!saved.ok) console.warn("[account-save] 保存旧账号存档失败:", saved.error);
+    }
+    // ② 清空本机全部数据（聊天/主题/角色/设置），为新账号腾出干净空间
+    await clearModules(undefined);
+    setSaveOwner(userId);
+    // ③ 拉取新账号自己的云端存档
+    const result = await downloadAccountSave(userId);
+    return { switched: true, needReload: true, ...result };
+  } catch (err) {
+    return { switched: true, ok: false, error: String((err as Error)?.message || err).slice(0, 300) };
+  }
 }
 
 export function markAccountReady(userId: string): void {
