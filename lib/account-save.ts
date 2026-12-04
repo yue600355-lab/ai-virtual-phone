@@ -134,3 +134,10 @@ export function scheduleAccountSave(): void {
 export function isAccountSaveEnabled(): boolean {
   return enabled();
 }
+
+/** 立即保存（页面隐藏/关闭前调用） */
+export function saveNow(): void {
+  if (!currentUserId || !enabled()) return;
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  void uploadAccountSave(currentUserId);
+}
