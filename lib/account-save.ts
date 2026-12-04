@@ -1,8 +1,9 @@
 // lib/account-save.ts
 // 账号云存档：账号 = 云存档。登录哪个账号加载哪个账号的全套数据（聊天/主题/角色/设置）。
-// 复用项目自带的 createBackupBlob / importBackupBlob / clearModules。
+// 复用项目自带的 createBackupBlob / importBackupBlob。
 
-import { createBackupBlob, importBackupBlob, clearModules } from "./data-management/backup";
+import { createBackupBlob, importBackupBlob } from "./data-management/backup";
+import { deleteDatabase } from "./data-management/idb";
 import { kvGet, kvSet } from "./kv-db";
 
 const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
@@ -15,6 +16,16 @@ const BUCKET = "ai-phone-account-saves";
 const LOCAL_ACC_KEY = "ai_phone_account_save_owner_v1";
 const SAVE_DEBOUNCE_MS = 4000;
 const MIN_SAVE_INTERVAL_MS = 15000;
+
+// 需要彻底重置的 IndexedDB 数据库（覆盖全部数据模块 + KV 库）
+const ALL_LOCAL_DBS = [
+  "AiPhoneKvDB", "AiPhoneChatDB", "AiPhoneMediaCacheDB", "AiPhoneQaDB",
+  "AiPhoneSettingsDB", "AiPhoneMascotDB", "ai_phone_theme_db_v1",
+  "ai_phone_memory_db_v1", "ai_phone_music_db_v1", "AiPhoneCheckPhoneDB",
+  "AiPhoneDwellingDB", "AiPhoneMapDB", "AiPhoneMomentsDB", "AiPhoneStoryDB",
+  "AiPhoneVnDB", "reading-db", "reading-appearance-assets", "reading-raw-files",
+  "world-builder-models", "world-builder-scenes",
+];
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSaveAt = 0;
@@ -30,12 +41,33 @@ function enabled(): boolean {
   return Boolean(SUPABASE_URL && ANON_KEY);
 }
 
-export function loadSaveOwner(): string {
-  try { return kvGet(LOCAL_ACC_KEY) || ""; } catch { return ""; }
+/** 彻底清空本机数据：删除所有 IndexedDB 数据库 + localStorage。await 每个删除完成。 */
+async function hardResetLocalData(): Promise<void> {
+  for (const db of ALL_LOCAL_DBS) {
+    await deleteDatabase(db);
+  }
+  try { localStorage.clear(); } catch { /* noop */ }
+  try { sessionStorage.clear(); } catch { /* noop */ }
 }
 
 function setSaveOwner(id: string): void {
-  try { kvSet(LOCAL_ACC_KEY, id); } catch { /* noop */ }
+  try {
+    kvSet(LOCAL_ACC_KEY, id);
+    // 同步写 localStorage，保证 reload 后（kv 从 IDB 水合前）也能读到归属
+    localStorage.setItem(LOCAL_ACC_KEY, JSON.stringify(id));
+  } catch { /* noop */ }
+}
+
+function readSaveOwnerSync(): string {
+  try {
+    const raw = localStorage.getItem(LOCAL_ACC_KEY);
+    if (raw) return JSON.parse(raw) as string;
+  } catch { /* noop */ }
+  return kvGet(LOCAL_ACC_KEY) || "";
+}
+
+export function loadSaveOwner(): string {
+  return readSaveOwnerSync();
 }
 
 function objectPath(userId: string): string {
@@ -86,7 +118,7 @@ export async function downloadAccountSave(userId: string): Promise<{ ok: boolean
   try {
     const meta = await cloudSaveExists(userId);
     if (!meta) {
-      // 新账号云端没有存档 → 给一个干净的空起点（绝不继承本机/旧账号数据）
+      // 新账号云端没有存档 → 干净的空起点（不继承本机/旧账号数据）
       setSaveOwner(userId);
       return { ok: true, empty: true };
     }
@@ -95,7 +127,7 @@ export async function downloadAccountSave(userId: string): Promise<{ ok: boolean
     if (!res.ok) throw new Error(`download ${res.status}`);
     const blob = await res.blob();
     if (!blob.size) throw new Error("empty-blob");
-    await clearModules(undefined);
+    // 数据库已在 switchAccountSave 中 hardReset；importSource 会按需重建
     const result = await importBackupBlob(blob);
     setSaveOwner(userId);
     const restored = (result.added || 0) + (result.overwritten || 0);
@@ -110,16 +142,17 @@ export async function switchAccountSave(userId: string): Promise<{ switched: boo
   currentUserId = userId;
   if (owner === userId) return { switched: false, ok: true };
   try {
-    // ① 先把本机当前数据（属于旧账号 owner）存回旧账号云端，避免旧账号数据丢失
+    // ① 先把本机当前数据存回旧账号云端
     if (owner) {
       const saved = await uploadAccountSave(owner);
       if (!saved.ok) console.warn("[account-save] 保存旧账号存档失败:", saved.error);
     }
-    // ② 清空本机全部数据（聊天/主题/角色/设置），为新账号腾出干净空间
-    await clearModules(undefined);
-    setSaveOwner(userId);
-    // ③ 拉取新账号自己的云端存档
+    // ② 彻底清空本机所有 IndexedDB + localStorage（await 每个删除完成）
+    await hardResetLocalData();
+    // ③ 拉取新账号自己的云端存档（importSource 会重建数据库）
     const result = await downloadAccountSave(userId);
+    // ④ reload 前重新写入归属标记（hardReset 已清 localStorage）
+    setSaveOwner(userId);
     return { switched: true, needReload: true, ...result };
   } catch (err) {
     return { switched: true, ok: false, error: String((err as Error)?.message || err).slice(0, 300) };
