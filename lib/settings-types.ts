@@ -171,6 +171,18 @@ export type VoiceApiConfig = {
     speechSpeed?: number;
     /** Minimax voice_setting.pitch（半音，±12）。缺省保持旧行为（0，原声）。 */
     speechPitch?: number;
+    /** ElevenLabs voice_settings.stability（0..1）。 */
+    stability?: number;
+    /** ElevenLabs voice_settings.similarity_boost（0..1）。 */
+    similarityBoost?: number;
+    /** ElevenLabs voice_settings.style（0..1）。 */
+    style?: number;
+    /** ElevenLabs use_speaker_boost，默认 true。 */
+    speakerBoost?: boolean;
+    /** 输出格式：MiMo/FishAudio/ElevenLabs 用（mp3/wav/pcm16）。 */
+    outputFormat?: string;
+    /** MiMo 的语气/风格指令（作为 user message）。 */
+    instructions?: string;
     customVoices?: { id: string; name: string; createdAt?: number }[];
     enableSTT: boolean;
     enableTTS: boolean;
